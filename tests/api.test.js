@@ -13,6 +13,8 @@ test("Alice response uses required response envelope", () => {
 test("search intent detects Russian and English freshness requests", () => {
   assert.equal(isSearchIntent("Какая погода сегодня?"), true);
   assert.equal(isSearchIntent("What is the latest news?"), true);
+  assert.equal(isSearchIntent("Какие трассы сегодня открыты для катания в Сорочанах?"), true);
+  assert.equal(isSearchIntent("Какие трассы уже открыты для катания в Сорочанах?"), true);
   assert.equal(isSearchIntent("Расскажи сказку"), false);
 });
 
