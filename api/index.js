@@ -3,7 +3,7 @@ const MAX_HISTORY_MESSAGES = 8;
 const MAX_HISTORY_MESSAGE_CHARS = 1200;
 const MAX_ALICE_TEXT = 1024;
 const TOTAL_RESPONSE_BUDGET_MS = 3800;
-const SERPER_TIMEOUT_MS = 1200;
+const SERPER_TIMEOUT_MS = 1800;
 const GEMINI_TIMEOUT_MS = 3200;
 
 const SYSTEM_PROMPT = [
@@ -259,7 +259,7 @@ export default async function handler(req, res) {
       console.info("Serper search started");
       const searchResult = await searchWeb(
         text,
-        Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600))
+        Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 1800))
       );
       searchContext = searchResult.context;
       console.info("Serper search finished", {
