@@ -3,7 +3,7 @@ const MAX_HISTORY_MESSAGES = 8;
 const MAX_HISTORY_MESSAGE_CHARS = 1200;
 const MAX_ALICE_TEXT = 1024;
 const TOTAL_RESPONSE_BUDGET_MS = 3800;
-const SERPER_TIMEOUT_MS = 600;
+const SERPER_TIMEOUT_MS = 1200;
 const GEMINI_TIMEOUT_MS = 3200;
 
 const SYSTEM_PROMPT = [
@@ -71,8 +71,10 @@ async function fetchJson(url, options, timeoutMs) {
 
 async function searchWeb(query, timeoutMs) {
   const key = process.env.SERPER_API_KEY;
-  if (!key || timeoutMs < 150) return "";
+  if (!key) return { context: "", status: "missing_api_key", resultCount: 0 };
+  if (timeoutMs < 150) return { context: "", status: "insufficient_time", resultCount: 0 };
 
+  const startedAt = Date.now();
   try {
     const { response, data } = await fetchJson(
       "https://google.serper.dev/search",
@@ -82,35 +84,49 @@ async function searchWeb(query, timeoutMs) {
           "X-API-KEY": key,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ q: query, gl: "ru", hl: "ru", num: 3 })
+        body: JSON.stringify({ q: query, gl: "ru", hl: "ru", num: 5 })
       },
       Math.min(SERPER_TIMEOUT_MS, timeoutMs)
     );
 
     if (!response.ok) {
-      console.warn("Serper request failed with HTTP", response.status);
-      return "";
+      console.warn("Serper request failed", {
+        durationMs: Date.now() - startedAt,
+        status: response.status
+      });
+      return { context: "", status: "http_error", resultCount: 0 };
     }
 
     const items = (Array.isArray(data.organic) ? data.organic : [])
-      .slice(0, 3)
+      .slice(0, 5)
       .map((item, i) => {
         const title = String(item.title || "").slice(0, 180);
-        const snippet = String(item.snippet || "").slice(0, 350);
+        const snippet = String(item.snippet || "").slice(0, 450);
         const link = String(item.link || "").slice(0, 240);
         return `${i + 1}. ${title}: ${snippet} ${link}`.trim();
       });
 
     const answerBox = data.answerBox?.answer || data.answerBox?.snippet;
-    if (answerBox) items.unshift(`Краткий ответ поисковика: ${String(answerBox).slice(0, 350)}`);
-    return items.length ? items.join("\n") : "";
+    if (answerBox) items.unshift(`Краткий ответ поисковика: ${String(answerBox).slice(0, 450)}`);
+    return {
+      context: items.join("\n"),
+      status: items.length ? "success" : "no_results",
+      resultCount: items.length
+    };
   } catch (error) {
-    console.warn("Serper request did not finish in time; continuing without search.");
-    return "";
+    console.warn("Serper request failed", {
+      durationMs: Date.now() - startedAt,
+      reason: error?.name === "AbortError" ? "timeout" : "network_error"
+    });
+    return {
+      context: "",
+      status: error?.name === "AbortError" ? "timeout" : "network_error",
+      resultCount: 0
+    };
   }
 }
 
-async function askGemini(text, history, searchContext, timeoutMs) {
+async function askGemini(text, history, searchContext, searchRequired, timeoutMs) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("MISSING_GEMINI_KEY");
   if (timeoutMs < 250) throw new Error("TIME_BUDGET_EXHAUSTED");
@@ -124,8 +140,10 @@ async function askGemini(text, history, searchContext, timeoutMs) {
   }));
 
   const prompt = searchContext
-    ? `${text}\n\nРезультаты поиска в интернете:\n${searchContext}\nИспользуй их только там, где они относятся к вопросу.`
-    : text;
+    ? `${text}\n\nРезультаты поиска в интернете:\n${searchContext}\nДля актуальных сведений опирайся на эти результаты. Не добавляй неподтверждённые детали.`
+    : searchRequired
+      ? `${text}\n\nПоиск актуальной информации не вернул результатов. Не отвечай на вопрос о текущей ситуации по памяти и не придумывай факты. Кратко сообщи, что сейчас не удалось получить актуальные данные.`
+      : text;
   contents.push({ role: "user", parts: [{ text: prompt }] });
 
   const geminiStartedAt = Date.now();
@@ -234,16 +252,25 @@ export default async function handler(req, res) {
   }
 
   try {
+    const searchRequired = isSearchIntent(text);
     let searchContext = "";
-    if (isSearchIntent(text) && process.env.SERPER_API_KEY) {
-      // Search has a very short budget because Alice expects a response within 4.5 seconds.
-      searchContext = await searchWeb(text, Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600)));
+    if (searchRequired) {
+      const searchResult = await searchWeb(
+        text,
+        Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600))
+      );
+      searchContext = searchResult.context;
+      console.info("Serper search finished", {
+        status: searchResult.status,
+        resultCount: searchResult.resultCount
+      });
     }
 
     const answer = await askGemini(
       text,
       oldHistory,
       searchContext,
+      searchRequired,
       Math.max(0, Math.min(GEMINI_TIMEOUT_MS, remainingMs() - 600))
     );
 
