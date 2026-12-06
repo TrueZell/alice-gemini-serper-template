@@ -46,7 +46,7 @@ function fitAliceText(value) {
 }
 
 function isSearchIntent(text) {
-  return /\b(latest|today|current|news|weather|price|exchange rate|recent|search|look up)\b|сегодня|сейчас|последн|новост|погод|курс валют|найди|поищи|актуальн|сколько стоит|свежие данные/i.test(text);
+  return /\\b(latest|today|current|news|weather|price|exchange rate|recent|search|look up)\\b|сегодня|сейчас|последн|новост|погод|курс валют|найди|поищи|актуальн|сколько стоит|свежие данные|(?:какие|какая|какой|что).{0,60}(?:трасс|склон|подъёмник|подъемник|курорт)|(?:трасс|склон|подъёмник|подъемник).{0,60}(?:открыт|работа|доступн|закрыт)/i.test(text);
 }
 
 function safeHistory(history) {
@@ -255,12 +255,15 @@ export default async function handler(req, res) {
     const searchRequired = isSearchIntent(text);
     let searchContext = "";
     if (searchRequired) {
+      const serperStartedAt = Date.now();
+      console.info("Serper search started");
       const searchResult = await searchWeb(
         text,
         Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600))
       );
       searchContext = searchResult.context;
       console.info("Serper search finished", {
+        durationMs: Date.now() - serperStartedAt,
         status: searchResult.status,
         resultCount: searchResult.resultCount
       });
